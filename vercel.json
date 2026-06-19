@@ -1,0 +1,20 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/flush-answers",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/auto-submit",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/grade-pending",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/scheduled-release",
+      "schedule": "* * * * *"
+    }
+  ]
+}

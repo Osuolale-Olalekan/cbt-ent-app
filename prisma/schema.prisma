@@ -1,0 +1,402 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+enum Plan {
+  free
+  starter
+  professional
+  enterprise
+}
+
+enum Role {
+  super_admin
+  admin
+  examiner
+  invigilator
+  student
+}
+
+enum ExamType {
+  standard
+  adaptive
+  practice
+  certification
+}
+
+enum QuestionType {
+  mcq
+  multi_select
+  theory
+  fill_blank
+  true_false
+  matching
+  image_based
+  audio
+}
+
+enum Difficulty {
+  easy
+  medium
+  hard
+  expert
+}
+
+enum ExamStatus {
+  draft
+  scheduled
+  active
+  ended
+  cancelled
+  archived
+}
+
+enum ProctorLevel {
+  none
+  basic
+  ai
+  full
+}
+
+enum SubmitTrigger {
+  manual
+  timeout
+  force_admin
+  tab_limit
+  disconnect
+}
+
+enum GradingStatus {
+  pending
+  partial
+  complete
+}
+
+enum ResultReleaseMode {
+  immediate
+  manual
+  scheduled
+}
+
+model Organization {
+  id             String    @id @default(cuid())
+  name           String
+  slug           String    @unique
+  plan           Plan      @default(free)
+  planExpiresAt  DateTime?
+  maxStudents    Int       @default(50)
+  settings       Json      @default("{}")
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+
+  users          User[]
+  exams          Exam[]
+  questionBanks  QuestionBank[]
+  gradingSchemes GradingScheme[]
+  subscriptions  Subscription[]
+  auditLogs      AuditLog[]
+  certificates   Certificate[]
+  notifications  Notification[]
+
+  @@map("organizations")
+}
+
+model User {
+  id              String    @id @default(cuid())
+  fullName        String
+  email           String    @unique
+  passwordHash    String
+  role            Role      @default(student)
+  organizationId  String
+  avatarUrl       String?
+  studentId       String?
+  phone           String?
+  isActive        Boolean   @default(true)
+  emailVerifiedAt DateTime?
+  lastLoginAt     DateTime?
+  createdAt       DateTime  @default(now())
+
+  organization    Organization    @relation(fields: [organizationId], references: [id])
+  examSessions    ExamSession[]
+  results         Result[]
+  refreshTokens   RefreshToken[]
+  notifications   Notification[]
+  auditLogs       AuditLog[]
+  createdExams    Exam[]          @relation("ExamCreator")
+  answers         Answer[]
+  certificates    Certificate[]
+
+  @@index([organizationId])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+model QuestionBank {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  createdAt      DateTime  @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  questions      Question[]
+
+  @@map("question_banks")
+}
+
+model Question {
+  id            String       @id @default(cuid())
+  bankId        String?
+  examId        String?
+  type          QuestionType
+  question      String
+  options       Json?
+  correctAnswer String?
+  explanation   String?
+  marks         Int          @default(1)
+  difficulty    Difficulty   @default(medium)
+  irtParams     Json?
+  mediaUrl      String?
+  tags          String[]     @default([])
+  orderIndex    Int          @default(0)
+  createdAt     DateTime     @default(now())
+
+  bank          QuestionBank? @relation(fields: [bankId], references: [id])
+  exam          Exam?         @relation(fields: [examId], references: [id])
+  answers       Answer[]
+
+  @@index([bankId])
+  @@map("questions")
+}
+
+model Exam {
+  id               String       @id @default(cuid())
+  organizationId   String
+  title            String
+  description      String?
+  examType         ExamType     @default(standard)
+  duration         Int
+  startTime        DateTime?
+  endTime          DateTime?
+  passMark         Int          @default(50)
+  totalMarks       Int          @default(100)
+  settings         Json         @default("{}")
+  proctoringLevel  ProctorLevel @default(none)
+  allowedIps       String[]     @default([])
+  createdBy        String
+  status           ExamStatus   @default(draft)
+  isPublished      Boolean      @default(false)
+  gradingSchemeId  String?
+  rescheduleHistory Json[]      @default([])
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  organization     Organization   @relation(fields: [organizationId], references: [id])
+  creator          User           @relation("ExamCreator", fields: [createdBy], references: [id])
+  gradingScheme    GradingScheme? @relation(fields: [gradingSchemeId], references: [id])
+  questions        Question[]
+  sessions         ExamSession[]
+  results          Result[]
+  enrollments      ExamEnrollment[]
+
+  @@index([organizationId, status])
+  @@map("exams")
+}
+
+model ExamEnrollment {
+  id        String   @id @default(cuid())
+  examId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  exam      Exam     @relation(fields: [examId], references: [id])
+
+  @@unique([examId, userId])
+  @@map("exam_enrollments")
+}
+
+model ExamSession {
+  id               String         @id @default(cuid())
+  userId           String
+  examId           String
+  attemptNumber    Int            @default(1)
+  startTime        DateTime       @default(now())
+  endTime          DateTime?
+  ipAddress        String?
+  deviceFingerprint String?
+  userAgent        String?
+  tabSwitchCount   Int            @default(0)
+  violations       Json[]         @default([])
+  isSubmitted      Boolean        @default(false)
+  submitTrigger    SubmitTrigger?
+  proctorSnapshots String[]       @default([])
+  timeExtensions   Json[]         @default([])
+  createdAt        DateTime       @default(now())
+
+  user             User           @relation(fields: [userId], references: [id])
+  exam             Exam           @relation(fields: [examId], references: [id])
+  answers          Answer[]
+  result           Result?
+
+  @@index([examId, userId])
+  @@map("exam_sessions")
+}
+
+model Answer {
+  id           String   @id @default(cuid())
+  sessionId    String
+  questionId   String
+  userId       String
+  answer       String?
+  isCorrect    Boolean?
+  marksAwarded Int?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  session      ExamSession @relation(fields: [sessionId], references: [id])
+  question     Question    @relation(fields: [questionId], references: [id])
+  user         User        @relation(fields: [userId], references: [id])
+
+  @@unique([sessionId, questionId])
+  @@index([sessionId])
+  @@map("answers")
+}
+
+model Result {
+  id              String        @id @default(cuid())
+  userId          String
+  examId          String
+  sessionId       String        @unique
+  attemptNumber   Int           @default(1)
+  score           Int           @default(0)
+  percentage      Float         @default(0)
+  grade           String?
+  rank            Int?
+  isFlagged       Boolean       @default(false)
+  isVoided        Boolean       @default(false)
+  gradingStatus   GradingStatus @default(pending)
+  resultReleasedAt DateTime?
+  resultPdfUrl    String?
+  certificatePdfUrl String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  user            User          @relation(fields: [userId], references: [id])
+  exam            Exam          @relation(fields: [examId], references: [id])
+  session         ExamSession   @relation(fields: [sessionId], references: [id])
+  certificate     Certificate?
+
+  @@unique([userId, examId, attemptNumber])
+  @@index([userId])
+  @@index([examId])
+  @@map("results")
+}
+
+model GradingScheme {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  bands          Json
+  createdAt      DateTime @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  exams          Exam[]
+
+  @@map("grading_schemes")
+}
+
+model Notification {
+  id             String   @id @default(cuid())
+  userId         String
+  organizationId String
+  title          String
+  message        String
+  type           String
+  isRead         Boolean  @default(false)
+  metadata       Json?
+  createdAt      DateTime @default(now())
+
+  user           User         @relation(fields: [userId], references: [id])
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String
+  action         String
+  resource       String
+  resourceId     String?
+  metadata       Json?
+  ipAddress      String?
+  createdAt      DateTime @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  user           User         @relation(fields: [userId], references: [id])
+
+  @@map("audit_logs")
+}
+
+model Subscription {
+  id             String   @id @default(cuid())
+  organizationId String
+  provider       String
+  providerSubId  String?
+  plan           Plan
+  status         String
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  createdAt      DateTime @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("subscriptions")
+}
+
+model Certificate {
+  id             String   @id @default(cuid())
+  userId         String
+  organizationId String
+  resultId       String   @unique
+  verifyToken    String   @unique @default(cuid())
+  pdfUrl         String?
+  issuedAt       DateTime @default(now())
+
+  user           User         @relation(fields: [userId], references: [id])
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  result         Result       @relation(fields: [resultId], references: [id])
+
+  @@map("certificates")
+}
+
+model AnalyticsSnapshot {
+  id             String   @id @default(cuid())
+  organizationId String
+  date           DateTime
+  data           Json
+  createdAt      DateTime @default(now())
+
+  @@unique([organizationId, date])
+  @@map("analytics_snapshots")
+}
